@@ -1769,33 +1769,103 @@ class HfssDesignSolutions(COMWrapper):
 
 
 class HfssEMDesignSolutions(HfssDesignSolutions):
-    def eigenmodes(self, lv=""):
-        """
-        Returns the eigenmode data of freq and kappa/2p
-        """
-        fn = tempfile.mktemp()
-        # print(self.parent.solution_name, lv, fn)
-        self._solutions.ExportEigenmodes(self.parent.solution_name, lv, fn)
-        data = np.genfromtxt(fn, dtype="str")
-        # Update to Py 3:
-        # np.loadtxt and np.genfromtxt operate in byte mode, which is the default string type in Python 2.
-        # But Python 3 uses unicode, and marks bytestrings with this b.
-        # getting around the very annoying fact that
-        if np.size(np.shape(data)) == 1:
-            # in Python a 1D array does not have shape (N,1)
-            data = np.array([data])
-        else:  # but rather (N,) ....
-            pass
-        if np.size(data[0, :]) == 6:  # checking if values for Q were saved
-            # eigvalue=(omega-i*kappa/2)/2pi
-            kappa_over_2pis = [2 * float(ii) for ii in data[:, 3]]
-            # so kappa/2pi = 2*Im(eigvalue)
-        else:
-            kappa_over_2pis = None
 
-        # print(data[:,1])
-        freqs = [float(ii) for ii in data[:, 1]]
+    def eigenmodes(self, lv=""):                # had to use this much more robust. otherwise fails for imag part < 1e-18
+        """
+        Returns the eigenmode data: frequencies and kappa/2pi.
+        Fixes the issue where HFSS exports fused columns for very high Q modes.
+        """
+        import re
+        import numpy as np
+        import tempfile
+
+        # Generate a temporary file to store HFSS export
+        fn = tempfile.mktemp()
+        self._solutions.ExportEigenmodes(self.parent.solution_name, lv, fn)
+        
+        freqs = []
+        kappas = []
+
+        # Read the file line by line to handle inconsistent formatting
+        with open(fn, 'r') as f:
+            lines = f.readlines()
+
+        for line in lines:
+            # Skip comments, headers, and empty lines
+            if line.startswith('#') or not line.strip() or 'Mode' in line:
+                continue
+
+            # Remove 'j' and strip whitespace to clean the string for regex
+            clean_line = line.replace('j', '').strip()
+
+            # REGEX EXPLANATION:
+            # This pattern looks for numbers in decimal or scientific notation.
+            # It successfully splits '15.052.15E+18' into ['15.05', '2.15E+18']
+            matches = re.findall(r"[-+]?\d*\.\d+(?:[eE][-+]?\d+)?", clean_line)
+            
+            # The first integer in the line is the Mode Number (ignored for freqs list)
+            if len(matches) >= 1:
+                # The first decimal match is always the Real Frequency
+                f_real = float(matches[0])
+                freqs.append(f_real)
+                
+                # CASE 1: Fused line (2 decimal numbers found: Freq and Q)
+                # This happens when Im(f) is so small that HFSS omits it.
+                if len(matches) == 2:
+                    q_factor = float(matches[1])
+                    # Calculate kappa from Q: kappa = freq / Q
+                    # This provides a fallback for the missing imaginary part.
+                    kappas.append(f_real / q_factor if q_factor != 0 else 0.0)
+                
+                # CASE 2: Standard line (3 or more decimal numbers: Re(f), Im(f), Q)
+                elif len(matches) >= 3:
+                    # The second decimal is the Imaginary Frequency
+                    # pyEPR definition: kappa/2pi = 2 * abs(Im(f))
+                    f_imag = float(matches[1])
+                    kappas.append(2 * abs(f_imag))
+            else:
+                # If no decimal numbers are found, skip the line
+                continue
+
+        # Convert to numpy array for compatibility with pyEPR
+        kappa_over_2pis = np.array(kappas)
+
+        # If all losses are physically negligible (below 1e-15 GHz), return None
+        # This matches the expected behavior of pyEPR for lossless/ideal simulations.
+        if np.all(kappa_over_2pis < 1e-15): 
+            kappa_over_2pis = None
+            
         return freqs, kappa_over_2pis
+    
+    # def eigenmodes(self, lv=""):
+    #     """
+    #     Returns the eigenmode data of freq and kappa/2p
+    #     """
+    #     fn = tempfile.mktemp()
+    #     print(f"DEBUG: El archivo de HFSS está aquí: {fn}")
+    #     # print(self.parent.solution_name, lv, fn)
+    #     self._solutions.ExportEigenmodes(self.parent.solution_name, lv, fn)
+    #     data = np.genfromtxt(fn, dtype="str", invalid_raise=False)
+    #     
+    #     # Update to Py 3:
+    #     # np.loadtxt and np.genfromtxt operate in byte mode, which is the default string type in Python 2.
+    #     # But Python 3 uses unicode, and marks bytestrings with this b.
+    #     # getting around the very annoying fact that
+    #     if np.size(np.shape(data)) == 1:
+    #         # in Python a 1D array does not have shape (N,1)
+    #         data = np.array([data])
+    #     else:  # but rather (N,) ....
+    #         pass
+    #     if np.size(data[0, :]) == 6:  # checking if values for Q were saved
+    #         # eigvalue=(omega-i*kappa/2)/2pi
+    #         kappa_over_2pis = [2 * float(ii) for ii in data[:, 3]]
+    #         # so kappa/2pi = 2*Im(eigvalue)
+    #     else:
+    #         kappa_over_2pis = None
+
+    #     # print(data[:,1])
+    #     freqs = [float(ii) for ii in data[:, 1]]
+    #     return freqs, kappa_over_2pis
 
     """
     Export eigenmodes vs pass number
@@ -3423,7 +3493,8 @@ class CalcObject(COMWrapper):
         :type stack: [(str, str)]
         :type setup: HfssSetup
         """
-        super(CalcObject, self).__init__()
+        # super(CalcObject, self).__init__()
+        super().__init__()  # more robust way to call super in Python 3
         self.stack = stack
         self.setup = setup
         self.calc_module = setup.parent._fields_calc

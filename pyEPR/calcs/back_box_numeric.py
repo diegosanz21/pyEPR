@@ -42,17 +42,61 @@ cos_approx = MatrixOps.cos_approx
 # ==============================================================================
 
 
-def epr_numerical_diagonalization(
-    freqs,
-    Ljs,
-    ϕzpf,
-    cos_trunc=8,
-    fock_trunc=9,
-    use_1st_order=False,
-    return_H=False,
-    non_linear_potential=None,
-):
-    """
+# def epr_numerical_diagonalization(
+#     freqs,
+#     Ljs,
+#     ϕzpf,
+#     cos_trunc=8,
+#     fock_trunc=9,
+#     use_1st_order=False,
+#     return_H=False,
+#     non_linear_potential=None,
+# ):
+#     """
+#     Numerical diagonalization for pyEPR. Ask Zlatko for details.
+
+#     :param fs: (GHz, not radians) Linearized model, H_lin, normal mode frequencies in Hz, length M
+#     :param ljs: (Henries) junction linearized inductances in Henries, length J
+#     :param fzpfs: (reduced) Reduced Zero-point fluctuation of the junction fluxes for each mode
+#                 across each junction, shape MxJ
+
+#     :return: Hamiltonian mode freq and dispersive shifts. Shifts are in MHz.
+#              Shifts have flipped sign so that down shift is positive.
+#     """
+
+#     freqs, Ljs, ϕzpf = map(np.array, (freqs, Ljs, ϕzpf))
+#     assert all(freqs < 1e6), "Please input the frequencies in GHz. \N{nauseated face}"
+#     assert all(
+#         Ljs < 1e-3
+#     ), "Please input the inductances in Henries. \N{nauseated face}"
+
+#     Hs = black_box_hamiltonian(
+#         freqs * 1e9,
+#         Ljs.astype(float),
+#         fluxQ * ϕzpf,
+#         cos_trunc,
+#         fock_trunc,
+#         individual=use_1st_order,
+#         non_linear_potential=non_linear_potential,
+#     )
+#     f_ND, χ_ND, _, _ = make_dispersive(
+#         Hs, fock_trunc, ϕzpf, freqs, use_1st_order=use_1st_order
+#     )
+#     χ_ND = (
+#         -1 * χ_ND * 1e-6
+#     )  # convert to MHz, and flip sign so that down shift is positive
+
+#     return (f_ND, χ_ND, Hs) if return_H else (f_ND, χ_ND)
+
+def epr_numerical_diagonalization(freqs, Ljs, ϕzpf,
+             cos_trunc=8,
+             fock_trunc=9,
+             flux=0,
+             basis='std',
+             use_1st_order=False,
+             return_H=False,
+             non_linear_potential=None):
+    '''
     Numerical diagonalization for pyEPR. Ask Zlatko for details.
 
     :param fs: (GHz, not radians) Linearized model, H_lin, normal mode frequencies in Hz, length M
@@ -62,31 +106,106 @@ def epr_numerical_diagonalization(
 
     :return: Hamiltonian mode freq and dispersive shifts. Shifts are in MHz.
              Shifts have flipped sign so that down shift is positive.
-    """
+    '''
 
     freqs, Ljs, ϕzpf = map(np.array, (freqs, Ljs, ϕzpf))
-    assert all(freqs < 1e6), "Please input the frequencies in GHz. \N{nauseated face}"
-    assert all(
-        Ljs < 1e-3
-    ), "Please input the inductances in Henries. \N{nauseated face}"
-
-    Hs = black_box_hamiltonian(
-        freqs * 1e9,
-        Ljs.astype(float),
-        fluxQ * ϕzpf,
-        cos_trunc,
-        fock_trunc,
-        individual=use_1st_order,
-        non_linear_potential=non_linear_potential,
-    )
+    
+    assert(all(freqs < 1E6)
+           ), "Please input the frequencies in GHz. \N{nauseated face}"
+    assert(all(Ljs < 1E-3)
+           ), "Please input the inductances in Henries. \N{nauseated face}"
+    
+    if basis == 'HO':
+        print('Using Full Cosine Potential')
+        Hs = black_box_hamiltonian_HO_basis(freqs * 1E9, Ljs.astype(float), fluxQ*ϕzpf,
+                 fock_trunc, flux, individual=use_1st_order)
+    else:
+        print('Using taylor expansion')
+        Hs = black_box_hamiltonian(freqs * 1E9, Ljs.astype(float), fluxQ*ϕzpf,
+                 cos_trunc, fock_trunc, individual=use_1st_order)
+    
     f_ND, χ_ND, _, _ = make_dispersive(
-        Hs, fock_trunc, ϕzpf, freqs, use_1st_order=use_1st_order
-    )
-    χ_ND = (
-        -1 * χ_ND * 1e-6
-    )  # convert to MHz, and flip sign so that down shift is positive
+        Hs, fock_trunc, ϕzpf, freqs, use_1st_order=use_1st_order)
+    χ_ND = -1*χ_ND * 1E-6  # convert to MHz, and flip sign so that down shift is positive
 
     return (f_ND, χ_ND, Hs) if return_H else (f_ND, χ_ND)
+
+def black_box_hamiltonian_HO_basis(fs, ljs, fzpfs, fock_trunc=20, flux=0, individual=False, non_linear_potential = None):
+    r"""
+    :param fs: Linearized model, H_lin, normal mode frequencies in Hz, length N
+    :param ljs: junction linearized inductances in Henries, length M
+    :param fzpfs: Zero-point fluctutation of the junction fluxes for each mode across each junction,
+                 shape MxJ
+    :param flux: Dimensionless external flux bias in [0,1] that modifies the interior of the cos term of the Hamiltonian.
+
+    :return: Hamiltonian in units of Hz (i.e H / h)
+    All in SI units. The ZPF fed in are the generalized, not reduced, flux.
+
+    Description:
+     Takes the linear mode frequencies, $\omega_m$, and the zero-point fluctuations, ZPFs, and
+     builds the Hamiltonian matrix of $H_full$, assuming cos potential. It also takes the external
+     flux bias into account.
+
+     This method is made to analyse a single qubit, coupled to an arbitrary amount of harmonic oscillator-like modes.  
+    """ 
+    n_modes = len(fs)
+    njuncs = len(ljs)
+    fs, ljs, fzpfs = map(np.array, (fs, ljs, fzpfs))
+    ejs = fluxQ**2 / ljs
+    fjs = ejs / h
+    fzpfs = np.transpose(fzpfs)  # Take from MxJ  to JxM
+
+    assert np.isnan(fzpfs).any(
+    ) == False, "Phi ZPF has NAN, this is NOT allowed! Fix me. \n%s" % fzpfs
+    assert np.isnan(ljs).any(
+    ) == False, "Ljs has NAN, this is NOT allowed! Fix me."
+    assert np.isnan(
+        fs).any() == False, "freqs has NAN, this is NOT allowed! Fix me."
+    assert fzpfs.shape == (njuncs, n_modes), "incorrect shape for zpf array, {} not {}".format(
+        fzpfs.shape, (njuncs, n_modes))
+    assert fs.shape == (n_modes,), "incorrect number of mode frequencies"
+    assert ejs.shape == (njuncs,), "incorrect number of qubit frequencies"
+
+    def tensor_out(op, loc):
+        "Make operator <op> tensored with identities at locations other than <loc>"
+        op_list = [qutip.qeye(fock_trunc) for i in range(n_modes)]
+        op_list[loc] = op
+        return reduce(qutip.tensor, op_list)
+
+    def dot(ais, bis):
+        """
+        Dot product
+        """
+        return sum(ai*bi for ai, bi in zip(ais, bis))
+
+    a = qutip.destroy(fock_trunc)
+    ad = a.dag()
+    n = qutip.num(fock_trunc)
+    mode_fields = [tensor_out(a + ad, i) for i in range(n_modes)]
+    mode_ns = [tensor_out(n, i) for i in range(n_modes)]
+    linear_part = dot(fs, mode_ns)
+
+    nonlinear_part = 0
+
+    for j in range(njuncs):
+        phi_operator = 0
+        lin = 0
+        for i in range(n_modes):
+            print('ϕzpf mode',i,': ', fzpfs[j,i] / fluxQ)
+            phi_operator += 1j*fzpfs[j,i] / fluxQ * mode_fields[i]
+            lin += (fzpfs[j,i] / fluxQ) * mode_fields[i]
+        lin = 0.5*(lin**2)
+        exp_matrix_no_flux = phi_operator.expm()
+        exp_matrix = exp_matrix_no_flux * np.exp(1j * 2 * np.pi * flux)
+        cos_matrix = 0.5 * (exp_matrix + exp_matrix.dag())
+         
+        im_non_zero = True in np.imag(cos_matrix+lin) != 0            
+        if im_non_zero:      
+            print('Imaginary part of non linear part is not zero')
+        nonlinear_part += -fjs[j] * (cos_matrix+lin)    
+    
+    return linear_part + nonlinear_part
+
 
 
 def black_box_hamiltonian(
@@ -267,7 +386,8 @@ def make_dispersive(
 
         def closest_state_to(s):
             def distance(s2):
-                return np.abs((s.dag() * s2[1]))
+                # return np.abs((s.dag() * s2[1])) 
+                return (s.dag() * s2[1]).norm()
 
             return max(zip(evals, evecs), key=distance)
 

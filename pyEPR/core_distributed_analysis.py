@@ -1212,8 +1212,7 @@ class DistributedAnalysis(object):
                     )
 
                 Ljs[junc_name] = _parse("Lj_variable")
-                Cjs[junc_name] = 2e-15  # _parse(
-                # 'Cj_variable') if 'Cj_variable' in val else 0
+                Cjs[junc_name] = _parse('Cj_variable') if 'Cj_variable' in val else 0
 
         return Ljs, Cjs
 

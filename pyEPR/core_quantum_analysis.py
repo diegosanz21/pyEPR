@@ -631,17 +631,165 @@ class QuantumAnalysis(object):
 
         return PJ, SJ, Om, EJ, PHI_zpf, PJ_cap, n_zpf  # All as np.array
 
-    def analyze_variation(
-        self,
-        variation: str,
-        cos_trunc: int = None,
-        fock_trunc: int = None,
-        print_result: bool = True,
-        junctions: List = None,
-        modes: List = None,
-    ):
+    # def analyze_variation(
+    #     self,
+    #     variation: str,
+    #     cos_trunc: int = None,
+    #     fock_trunc: int = None,
+    #     print_result: bool = True,
+    #     junctions: List = None,
+    #     modes: List = None,
+    # ):
+    #     # TODO avoid analyzing a previously analyzed variation
+    #     """
+    #     Core analysis function to call!
+
+    #     Args:
+    #         junctions: list or slice of junctions to include in the analysis.
+    #             None defaults to analysing all junctions
+    #         modes: list or slice of modes to include in the analysis.
+    #             None defaults to analysing all modes
+
+    #     Returns:
+    #         dict: Dictionary containing at least the following:
+    #             * f_0 [MHz]: Eigenmode frequencies computed by HFSS; i.e., linear freq returned in GHz
+    #             * f_1 [MHz]: Dressed mode frequencies (by the non-linearity; e.g., Lamb shift, etc. ).
+    #               Result based on 1st order perturbation theory on the 4th order expansion of the cosine.
+    #             * f_ND [MHz]: Numerical diagonalization result of dressed mode frequencies.
+    #               only available if `cos_trunc` and  `fock_trunc` are set (non None).
+    #             * chi_O1 [MHz]: Analytic expression for the chis based on a cos trunc to 4th order, and using 1st
+    #               order perturbation theory. Diag is anharmonicity, off diag is full cross-Kerr.
+    #             * chi_ND [MHz]: Numerically diagonalized chi matrix. Diag is anharmonicity, off diag is full
+    #               cross-Kerr.
+    #     """
+
+    #     # ensuring proper matrix dimensionality when slicing
+    #     junctions = (junctions,) if type(junctions) is int else junctions
+
+    #     if modes is None:
+    #         modes = list(range(self.n_modes))
+
+    #     tmp_n_modes = self.n_modes
+    #     tmp_modes = self.modes[variation]
+    #     self.n_modes = len(modes)
+    #     self.modes[variation] = modes
+
+    #     if (fock_trunc is None) or (cos_trunc is None):
+    #         fock_trunc = cos_trunc = None
+
+    #     if print_result:
+    #         print("\n", ". " * 40)
+    #         print("Variation %s\n" % variation)
+    #     else:
+    #         print("%s, " % variation, end="")
+
+    #     # Get matrices
+    #     PJ, SJ, Om, EJ, PHI_zpf, PJ_cap, n_zpf = self.get_epr_base_matrices(variation)
+    #     freqs_hfss = self.freqs_hfss[variation].values[(modes)]
+    #     Ljs = self.Ljs[variation].values
+
+    #     # reduce matrices to only include certain modes/junctions
+    #     if junctions is not None:
+    #         Ljs = Ljs[
+    #             junctions,
+    #         ]
+    #         PJ = PJ[:, junctions]
+    #         SJ = SJ[:, junctions]
+    #         EJ = EJ[:, junctions][junctions, :]
+    #         PHI_zpf = PHI_zpf[:, junctions]
+    #         PJ_cap = PJ_cap[:, junctions]
+
+    #     if modes is not None:
+    #         PJ = PJ[modes, :]
+    #         SJ = SJ[modes, :]
+    #         Om = Om[modes, :][:, modes]
+    #         PHI_zpf = PHI_zpf[modes, :]
+    #         PJ_cap = PJ_cap[:, junctions]
+
+    #     # Analytic 4-th order
+    #     CHI_O1 = 0.25 * Om @ PJ @ inv(EJ) @ PJ.T @ Om * 1000.0  # MHz
+    #     f1s = (
+    #         np.diag(Om) - 0.5 * np.ndarray.flatten(np.array(CHI_O1.sum(1))) / 1000.0
+    #     )  # 1st order PT expect freq to be dressed down by alpha
+    #     CHI_O1 = divide_diagonal_by_2(CHI_O1)  # Make the diagonals alpha
+
+    #     # Numerical diag
+    #     if cos_trunc is not None:
+    #         f1_ND, CHI_ND = epr_numerical_diagonalization(
+    #             freqs_hfss, Ljs, PHI_zpf, cos_trunc=cos_trunc, fock_trunc=fock_trunc
+    #         )
+    #     else:
+    #         f1_ND, CHI_ND = None, None
+
+    #     result = OrderedDict()
+    #     result["f_0"] = (
+    #         self.freqs_hfss[variation][modes] * 1e3
+    #     )  # MHz - obtained directly from HFSS
+    #     result["f_1"] = pd.Series(f1s) * 1e3  # MHz
+    #     result["f_ND"] = pd.Series(f1_ND) * 1e-6  # MHz
+    #     result["chi_O1"] = pd.DataFrame(CHI_O1)
+    #     result["chi_ND"] = pd.DataFrame(CHI_ND)  # why dataframe?
+    #     result["ZPF"] = PHI_zpf
+    #     result["Pm_normed"] = PJ
+    #     try:
+    #         result["Pm_raw"] = self.PM[variation][self.PM[variation].columns[0]][
+    #             modes
+    #         ]  # TODO change the columns to junctions
+    #     except:
+    #         result["Pm_raw"] = self.PM[variation]
+    #     _temp = self._get_participation_normalized(
+    #         variation, _renorm_pj=self._renorm_pj, print_=print_result
+    #     )
+    #     result["_Pm_norm"] = _temp["Pm_norm"][modes]
+    #     result["_Pm_cap_norm"] = _temp["Pm_cap_norm"][modes]
+
+    #     # just propagate
+    #     result["hfss_variables"] = self._hfss_variables[variation]
+    #     result["Ljs"] = self.Ljs[variation]
+    #     result["Cjs"] = self.Cjs[variation]
+    #     try:
+    #         result["Q_coupling"] = self.Qm_coupling[variation][
+    #             self.Qm_coupling[variation].columns[junctions]
+    #         ][
+    #             modes
+    #         ]  # TODO change the columns to junctions
+    #     except:
+    #         result["Q_coupling"] = self.Qm_coupling[variation]
+
+    #     try:
+    #         result["Qs"] = self.Qs[variation][self.PM[variation].columns[junctions]][
+    #             modes
+    #         ]  # TODO change the columns to junctions
+    #     except:
+    #         result["Qs"] = self.Qs[variation][modes]
+
+    #     result["sol"] = self.sols[variation]
+
+    #     result["fock_trunc"] = fock_trunc
+    #     result["cos_trunc"] = cos_trunc
+
+    #     self.results[variation] = result
+    #     self.results.save()
+
+    #     if print_result:
+    #         self.print_variation(variation)
+    #         self.print_result(result)
+
+    #     self.n_modes = tmp_n_modes  # TODO is this smart should consider defining the modes of interest in the initialisation of the quantum object
+    #     self.modes[variation] = tmp_modes
+    #     return result
+
+    def analyze_variation(self,
+                          variation: str,
+                          cos_trunc: int = None,
+                          fock_trunc: int = None,
+                          flux: float = None,
+                          basis: str = 'std',
+                          print_result: bool = True,
+                          junctions: List = None,
+                          modes: List = None):
         # TODO avoid analyzing a previously analyzed variation
-        """
+        '''
         Core analysis function to call!
 
         Args:
@@ -651,24 +799,25 @@ class QuantumAnalysis(object):
                 None defaults to analysing all modes
 
         Returns:
-            dict: Dictionary containing at least the following:
-                * f_0 [MHz]: Eigenmode frequencies computed by HFSS; i.e., linear freq returned in GHz
-                * f_1 [MHz]: Dressed mode frequencies (by the non-linearity; e.g., Lamb shift, etc. ).
-                  Result based on 1st order perturbation theory on the 4th order expansion of the cosine.
-                * f_ND [MHz]: Numerical diagonalization result of dressed mode frequencies.
-                  only available if `cos_trunc` and  `fock_trunc` are set (non None).
-                * chi_O1 [MHz]: Analytic expression for the chis based on a cos trunc to 4th order, and using 1st
-                  order perturbation theory. Diag is anharmonicity, off diag is full cross-Kerr.
-                * chi_ND [MHz]: Numerically diagonalized chi matrix. Diag is anharmonicity, off diag is full
-                  cross-Kerr.
-        """
-
+        ----------------
+            f_0 [MHz]    : Eigenmode frequencies computed by HFSS; i.e., linear freq returned in GHz
+            f_1 [MHz]    : Dressed mode frequencies (by the non-linearity; e.g., Lamb shift, etc. ).
+                           If numerical diagonalization is run, then we return the numerically diagonalized
+                           frequencies, otherwise, use 1st order perturbation theory on the 4th order
+                           expansion of the cosine.
+            f_ND [MHz]   : Numerical diagonalization
+            chi_O1 [MHz] : Analytic expression for the chis based on a cos trunc to 4th order, and using 1st
+                           order perturbation theory. Diag is anharmonicity, off diag is full cross-Kerr.
+            chi_ND [MHz] : Numerically diagonalized chi matrix. Diag is anharmonicity, off diag is full
+                           cross-Kerr.
+        '''
+        
         # ensuring proper matrix dimensionality when slicing
         junctions = (junctions,) if type(junctions) is int else junctions
 
         if modes is None:
             modes = list(range(self.n_modes))
-
+        
         tmp_n_modes = self.n_modes
         tmp_modes = self.modes[variation]
         self.n_modes = len(modes)
@@ -678,21 +827,22 @@ class QuantumAnalysis(object):
             fock_trunc = cos_trunc = None
 
         if print_result:
-            print("\n", ". " * 40)
-            print("Variation %s\n" % variation)
+            print('\n', '. '*40)
+            print('Variation %s\n' % variation)
         else:
-            print("%s, " % variation, end="")
+            print('%s, ' % variation, end='')
 
         # Get matrices
-        PJ, SJ, Om, EJ, PHI_zpf, PJ_cap, n_zpf = self.get_epr_base_matrices(variation)
-        freqs_hfss = self.freqs_hfss[variation].values[(modes)]
-        Ljs = self.Ljs[variation].values
+        PJ, SJ, Om, EJ, PHI_zpf, PJ_cap, n_zpf = self.get_epr_base_matrices(
+            variation)
+        freqs_hfss = self.freqs_hfss[variation].values[(modes)]   # transforms in array of freqs
+        Ljs = self.Ljs[variation].values    # transforms in array of Ljs
 
         # reduce matrices to only include certain modes/junctions
         if junctions is not None:
-            Ljs = Ljs[
-                junctions,
-            ]
+            print(Ljs)
+            print(junctions)
+            Ljs = Ljs[junctions, ]
             PJ = PJ[:, junctions]
             SJ = SJ[:, junctions]
             EJ = EJ[:, junctions][junctions, :]
@@ -700,83 +850,80 @@ class QuantumAnalysis(object):
             PJ_cap = PJ_cap[:, junctions]
 
         if modes is not None:
-            PJ = PJ[modes, :]
-            SJ = SJ[modes, :]
-            Om = Om[modes, :][:, modes]
-            PHI_zpf = PHI_zpf[modes, :]
+            freqs_hfss = freqs_hfss[range(len(self.modes[variation])), ]
+            PJ = PJ[range(len(modes)), :]
+            SJ = SJ[range(len(modes)), :]
+            Om = Om[range(len(modes)), :][:, range(len(modes))]
+            PHI_zpf = PHI_zpf[range(len(modes)), :]
             PJ_cap = PJ_cap[:, junctions]
 
         # Analytic 4-th order
-        CHI_O1 = 0.25 * Om @ PJ @ inv(EJ) @ PJ.T @ Om * 1000.0  # MHz
-        f1s = (
-            np.diag(Om) - 0.5 * np.ndarray.flatten(np.array(CHI_O1.sum(1))) / 1000.0
-        )  # 1st order PT expect freq to be dressed down by alpha
-        CHI_O1 = divide_diagonal_by_2(CHI_O1)  # Make the diagonals alpha
+        CHI_O1 = 0.25 * Om @ PJ @ inv(EJ) @ PJ.T @ Om * 1000.  # MHz
+        f1s = np.diag(Om) - 0.5*np.ndarray.flatten(np.array(CHI_O1.sum(1))) / \
+            1000.                  # 1st order PT expect freq to be dressed down by alpha
+        CHI_O1 = divide_diagonal_by_2(CHI_O1)   # Make the diagonals alpha
 
         # Numerical diag
         if cos_trunc is not None:
-            f1_ND, CHI_ND = epr_numerical_diagonalization(
-                freqs_hfss, Ljs, PHI_zpf, cos_trunc=cos_trunc, fock_trunc=fock_trunc
-            )
+            f1_ND, CHI_ND, Hamiltonian = epr_numerical_diagonalization(freqs_hfss,
+                                                          Ljs,
+                                                          PHI_zpf,
+                                                          cos_trunc=cos_trunc,
+                                                          fock_trunc=fock_trunc,
+                                                          flux=flux,
+                                                          basis=basis,
+                                                          return_H=True)
         else:
             f1_ND, CHI_ND = None, None
 
         result = OrderedDict()
-        result["f_0"] = (
-            self.freqs_hfss[variation][modes] * 1e3
-        )  # MHz - obtained directly from HFSS
-        result["f_1"] = pd.Series(f1s) * 1e3  # MHz
-        result["f_ND"] = pd.Series(f1_ND) * 1e-6  # MHz
-        result["chi_O1"] = pd.DataFrame(CHI_O1)
-        result["chi_ND"] = pd.DataFrame(CHI_ND)  # why dataframe?
-        result["ZPF"] = PHI_zpf
-        result["Pm_normed"] = PJ
+        result['f_0'] = self.freqs_hfss[variation][modes] * 1E3  # MHz - obtained directly from HFSS
+        result['f_1'] = pd.Series(f1s)*1E3     # MHz
+        result['f_ND'] = pd.Series(f1_ND)*1E-6  # MHz
+        result['chi_O1'] = pd.DataFrame(CHI_O1)
+        result['chi_ND'] = pd.DataFrame(CHI_ND)   # why dataframe?
+        if cos_trunc is not None:
+            result['Hamiltonian'] = Hamiltonian
+        result['ZPF'] = PHI_zpf
+        result['Pm_normed'] = PJ
         try:
-            result["Pm_raw"] = self.PM[variation][self.PM[variation].columns[0]][
-                modes
-            ]  # TODO change the columns to junctions
+            result['Pm_raw'] = self.PM[variation][self.PM[variation].columns[0]][modes]#TODO change the columns to junctions
         except:
-            result["Pm_raw"] = self.PM[variation]
+             result['Pm_raw'] = self.PM[variation]
         _temp = self._get_participation_normalized(
-            variation, _renorm_pj=self._renorm_pj, print_=print_result
-        )
-        result["_Pm_norm"] = _temp["Pm_norm"][modes]
-        result["_Pm_cap_norm"] = _temp["Pm_cap_norm"][modes]
+            variation, _renorm_pj=self._renorm_pj, print_=print_result)
+        result['_Pm_norm'] = _temp['Pm_norm'][modes]
+        result['_Pm_cap_norm'] = _temp['Pm_cap_norm'][modes]
 
         # just propagate
-        result["hfss_variables"] = self._hfss_variables[variation]
-        result["Ljs"] = self.Ljs[variation]
-        result["Cjs"] = self.Cjs[variation]
+        result['hfss_variables'] = self._hfss_variables[variation]
+        result['Ljs'] = self.Ljs[variation]
+        result['Cjs'] = self.Cjs[variation]
         try:
-            result["Q_coupling"] = self.Qm_coupling[variation][
-                self.Qm_coupling[variation].columns[junctions]
-            ][
-                modes
-            ]  # TODO change the columns to junctions
+            result['Q_coupling'] = self.Qm_coupling[variation][self.Qm_coupling[variation].columns[junctions]][modes]#TODO change the columns to junctions
         except:
-            result["Q_coupling"] = self.Qm_coupling[variation]
-
+            result['Q_coupling'] = self.Qm_coupling[variation]
+        
         try:
-            result["Qs"] = self.Qs[variation][self.PM[variation].columns[junctions]][
-                modes
-            ]  # TODO change the columns to junctions
+            result['Qs'] = self.Qs[variation][self.PM[variation].columns[junctions]][modes] #TODO change the columns to junctions
         except:
-            result["Qs"] = self.Qs[variation][modes]
+            result['Qs'] = self.Qs[variation][modes]
 
-        result["sol"] = self.sols[variation]
+        result['sol'] = self.sols[variation]
 
-        result["fock_trunc"] = fock_trunc
-        result["cos_trunc"] = cos_trunc
+        result['fock_trunc'] = fock_trunc
+        result['cos_trunc'] = cos_trunc
+        result['flux'] = flux
 
         self.results[variation] = result
         self.results.save()
-
+        
         if print_result:
             self.print_variation(variation)
             self.print_result(result)
-
-        self.n_modes = tmp_n_modes  # TODO is this smart should consider defining the modes of interest in the initialisation of the quantum object
-        self.modes[variation] = tmp_modes
+    
+        self.n_modes = tmp_n_modes # TODO is this smart should consider defining the modes of intrest in the initilazaition of the quantum object
+        self.modes[variation]=tmp_modes 
         return result
 
     def full_report_variations(self, var_list: list = None):
